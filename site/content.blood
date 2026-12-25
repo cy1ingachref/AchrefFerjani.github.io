@@ -1,0 +1,95 @@
+namespace site
+
+pub struct Job { role: str, place: str, dates: str, points: Vec<str> }
+pub struct Project { id: str, name: str, stack: str, url: str, points: Vec<str> }
+pub struct Skills { group: str, tone: str, items: str }
+pub struct Severity { label: str, count: u64 }
+
+/// Where the page lives, with the closing slash. Link previews need the full address.
+pub const SITE: str = "https://cy1ingachref.github.io/AchrefFerjani.github.io/"
+pub const TITLE: str = "Achref Ferjani, cybersecurity engineering student"
+pub const DESCRIPTION: str = "Final-year network systems engineering student in Tunis, seeking a cybersecurity internship. Attack the page and watch the detection rules catch it."
+pub const EMAIL: str = "cy1ingachref@gmail.com"
+pub const PHONE: str = "+216 25 708 778"
+pub const GITHUB: str = "https://github.com/cy1ingachref"
+pub const LINKEDIN: str = "https://linkedin.com/in/achref-ferjani-480a90355"
+pub const PLACE: str = "Manouba, Tunis, Tunisia"
+
+pub fn intern() -> Job {
+    Job {
+        role: "Cybersecurity intern"
+        place: "E-Tafakna, a legal-tech startup in Ariana"
+        dates: "June to August 2026"
+        points: [
+            "Performed an authorized penetration test of a production Next.js web application and API under CTO supervision, using OWASP ZAP and Wireshark.",
+            "Wrote two iterative reports. Every finding came with a remediation recommendation for the development team.",
+            "Identified vulnerable dependencies (lodash, Next.js SSRF and authorization-bypass CVEs), information disclosure, missing security headers and potential XSS.",
+            "Analyzed network traffic and logs to support threat monitoring and incident response.",
+        ]
+    }
+}
+
+pub fn freelance() -> Job {
+    Job {
+        role: "Freelance web developer"
+        place: "Tunis"
+        dates: "January 2024 to present"
+        points: ["Build and deploy websites for local cafés and small businesses with JavaScript, SvelteKit and Git-based CI/CD."]
+    }
+}
+
+pub fn findings() -> Vec<Severity> {
+    [Severity { label: "high", count: 4 }, Severity { label: "medium", count: 5 }, Severity { label: "low", count: 7 }]
+}
+
+pub fn projects() -> Vec<Project> {
+    [
+        Project {
+            id: "evidence"
+            name: "EvidenceGuardian"
+            stack: "Web vulnerability research framework in Python"
+            url: "https://github.com/cy1ingachref/evidence-guardian"
+            points: [
+                "Requires reproducible evidence for every finding: request and response pairs, proof-of-concept scripts and HTML reports.",
+                "Covers SSRF, IDOR, XSS, SQL injection, open redirect and misconfiguration.",
+                "Tests explicitly authorized assets only. 17 automated tests.",
+            ]
+        },
+        Project {
+            id: "netmon"
+            name: "netmon"
+            stack: "LAN monitor and blue/red defense console in Python, Scapy and tshark"
+            url: "https://github.com/cy1ingachref/netmon-lan-monitor"
+            points: [
+                "Captures packets live, fingerprints devices, and detects ARP spoofing, rogue access points and unauthorized devices. 45 automated tests in CI.",
+                "The authorized red-team lab (ARP spoofing, Wi-Fi deauthentication) sits behind a target whitelist, a confirmation phrase and action logging.",
+            ]
+        },
+        Project {
+            id: "jwt"
+            name: "DevSecOps pipeline and JWTAuditor"
+            stack: "GitHub Actions, Semgrep, gitleaks, Trivy and tfsec"
+            url: "https://github.com/cy1ingachref/01-devsecops-pipeline"
+            points: [
+                "Blocks secrets, vulnerable dependencies and insecure infrastructure code before merge.",
+                "A JWT audit gate checks that a deliberately weak token is flagged HIGH.",
+            ]
+        },
+        Project {
+            id: "sigma"
+            name: "Sigma Detection Lab"
+            stack: "Sigma, Windows event logs and MITRE ATT&CK"
+            url: "https://github.com/cy1ingachref/sigma-lab"
+            points: ["Four detection rules and two synthesized log datasets. Tests confirm the rules fire on planted attacks and stay silent on a clean baseline."]
+        },
+    ]
+}
+
+pub fn skills() -> Vec<Skills> {
+    [
+        Skills { group: "Offensive", tone: "red", items: "Web application penetration testing (OWASP Top 10), vulnerability testing and assessment, ethical hacking, writing reports, API security testing, OWASP ZAP, security code review, responsible disclosure" },
+        Skills { group: "Detection", tone: "blue", items: "Sigma, MITRE ATT&CK, log analysis, incident response, intrusion detection, purple teaming" },
+        Skills { group: "Network", tone: "ink", items: "Wireshark, tshark, Scapy, TCP/IP, TLS, OSPF, VLAN, Active Directory, Windows Server 2019" },
+        Skills { group: "Programming", tone: "ink", items: "Python, Rust, JavaScript, C/C++, Java, SQL, Linux (Ubuntu), Git" },
+    ]
+}

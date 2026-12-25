@@ -1,0 +1,246 @@
+namespace site
+
+/// Text made safe for HTML bodies and quoted attributes.
+pub fn esc(s: str) -> str {
+    s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+}
+
+fn bullets(points: Vec<str>) -> str {
+    let out = "<ul>\n"
+    for p in points { out.push("<li>${esc(p)}</li>\n") }
+    out.push("</ul>\n")
+    out
+}
+
+fn head() -> str {
+    """
+    <!doctype html>
+    <html lang="en">
+    <head>
+    <meta charset="utf-8">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; form-action 'none'; base-uri 'none'">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>${esc(TITLE)}</title>
+    <meta name="description" content="${esc(DESCRIPTION)}">
+    <meta name="theme-color" content="#e9e8f6">
+    <meta property="og:type" content="website">
+    <meta property="og:title" content="${esc(TITLE)}">
+    <meta property="og:description" content="${esc(DESCRIPTION)}">
+    <meta property="og:url" content="$SITE">
+    <meta property="og:image" content="${SITE}card.jpg">
+    <meta property="og:image:alt" content="The name Achref Ferjani in dots, with a red burst knocked out of the blue">
+    <meta name="twitter:card" content="summary_large_image">
+    <link rel="icon" href="favicon.svg" type="image/svg+xml">
+    <link rel="preload" href="fonts/archivo.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="style.css">
+    <script type="module" src="main.js"></script>
+    </head>
+    """
+}
+
+fn hero() -> str {
+    """
+    <header class="hero" id="top">
+    <canvas id="ink" aria-hidden="true"></canvas>
+    <nav aria-label="Page">
+    <a href="#experience">Experience</a>
+    <a href="#projects">Projects</a>
+    <a href="#skills">Skills</a>
+    <a href="#contact">Contact</a>
+    <a class="resume" href="Achref-Ferjani.pdf">Résumé (PDF)</a>
+    </nav>
+    <div class="plate" id="plate">
+    <h1><span>Achref</span> <span>Ferjani</span></h1>
+    </div>
+    <div class="desk">
+    <div class="intro">
+    <p class="lead">I’m a final-year network systems engineering student in Tunis, looking for a cybersecurity internship.</p>
+    <p>I test web applications with permission, and I write the detection rules that catch the same attacks.</p>
+    </div>
+    <form class="attack" id="attack" autocomplete="off">
+    <label for="payload">Attack my name</label>
+    <div class="shot">
+    <input id="payload" type="text" maxlength="400" spellcheck="false" autocapitalize="off" value="' OR 1=1 --">
+    <button type="submit">Fire</button>
+    </div>
+    <div class="ammo" id="ammo" role="group" aria-label="Example attacks"></div>
+    <div class="verdict" id="verdict" aria-live="polite"><p>Type an attack or pick one. The detection rules will name it.</p></div>
+    </form>
+    </div>
+    </header>
+    """
+}
+
+fn severities() -> str {
+    let out = "<div class=\"tally\" role=\"img\" aria-label=\"16 findings: 4 high, 5 medium, 7 low\">\n"
+    for s in findings() {
+        out.push("<div class=\"sev ${s.label}\"><div class=\"bars\">")
+        for _ in 0..s.count { out.push("<i></i>") }
+        out.push("</div><p>${s.count} ${s.label}</p></div>\n")
+    }
+    out.push("</div>\n")
+    out
+}
+
+fn experience() -> str {
+    let a = intern()
+    let b = freelance()
+    """
+    <section class="work" id="experience">
+    <div class="report">
+    <h2>I found 16 problems in one production web app. They asked me to.</h2>
+    ${severities()}
+    </div>
+    <div class="jobs">
+    <article>
+    <h3>${esc(a.role)}</h3>
+    <p class="where">${esc(a.place)}<br>${esc(a.dates)}</p>
+    ${bullets(a.points)}
+    </article>
+    <article>
+    <h3>${esc(b.role)}</h3>
+    <p class="where">${esc(b.place)}<br>${esc(b.dates)}</p>
+    ${bullets(b.points)}
+    </article>
+    </div>
+    </section>
+    """
+}
+
+fn demo(id: str) -> str {
+    match id {
+        "evidence" => """
+            <div class="demo" id="demo-evidence">
+            <h4 id="evidence-title">What a finding looks like</h4>
+            <dl id="evidence"></dl>
+            <button type="button" id="replay">Replay it</button>
+            </div>
+            """
+        "netmon" => """
+            <div class="demo" id="demo-netmon">
+            <h4>Poison this network</h4>
+            <svg id="lan" viewBox="0 0 560 250" role="img" aria-label="A phone, a laptop and a router on one network">
+            <path class="wire direct" d="M90 60 H470"/>
+            <path class="wire detour" d="M90 60 L280 190 L470 60"/>
+            <circle class="packet" r="7"/>
+            <g class="node"><circle cx="90" cy="60" r="26"/><text x="90" y="22">Phone</text><text class="ip" x="90" y="112">.42</text></g>
+            <g class="node"><circle cx="470" cy="60" r="26"/><text x="470" y="22">Router</text><text class="ip" x="470" y="112">.1</text></g>
+            <g class="node attacker"><circle cx="280" cy="190" r="26"/><text x="280" y="240">Laptop, .23</text></g>
+            </svg>
+            <p class="says" id="arp-says" aria-live="polite">The phone sends its traffic straight to the router.</p>
+            <button type="button" id="spoof">Spoof the router</button>
+            </div>
+            """
+        "jwt" => """
+            <div class="demo" id="demo-jwt">
+            <h4>Audit a token</h4>
+            <label for="token">Paste a JWT. It stays in this page.</label>
+            <textarea id="token" rows="4" spellcheck="false" maxlength="4000"></textarea>
+            <div class="row">
+            <button type="button" id="audit">Audit token</button>
+            <button type="button" class="quiet" id="weak">Use the weak token</button>
+            <button type="button" class="quiet" id="unsigned">Use an unsigned token</button>
+            </div>
+            <ul class="audit" id="audit-says" aria-live="polite"></ul>
+            </div>
+            """
+        "sigma" => """
+            <div class="demo" id="demo-sigma">
+            <h4>Run my four rules on the lab’s logs</h4>
+            <div class="row" role="group" aria-label="Log to scan">
+            <button type="button" id="baseline" aria-pressed="true">Clean baseline</button>
+            <button type="button" id="planted" aria-pressed="false">Planted attacks</button>
+            </div>
+            <p class="says" id="sigma-says" aria-live="polite"></p>
+            <ol class="log" id="log"></ol>
+            </div>
+            """
+        _ => ""
+    }
+}
+
+fn work() -> str {
+    let out = """
+        <section class="projects" id="projects">
+        <h2>Four projects you can poke at</h2>
+        <p class="note">Each demo is a small version of the project’s idea, rewritten in <a href="https://blood-lang.org/">Blood</a> to run here. The real tools are on GitHub.</p>
+
+        """
+    for p in projects() {
+        out.push("""
+            <article class="project">
+            <div class="about">
+            <h3>${esc(p.name)}</h3>
+            <p class="stack">${esc(p.stack)}</p>
+            ${bullets(p.points)}
+            <a href="${p.url}">Read the code on GitHub</a>
+            </div>
+            ${demo(p.id)}
+            </article>
+
+            """)
+    }
+    out.push("</section>\n")
+    out
+}
+
+fn abilities() -> str {
+    let out = "<section class=\"skills\" id=\"skills\">\n<h2>What I work with</h2>\n<dl>\n"
+    for s in skills() { out.push("<div class=\"${s.tone}\"><dt>${esc(s.group)}</dt><dd>${esc(s.items)}</dd></div>\n") }
+    out.push("""
+        </dl>
+        <div class="school">
+        <div><h3>Education</h3><p>Engineering degree in Computer and Network Systems (Infrastructure, Routing and Security), ISSATM, Mateur, Bizerte. Expected June 2027.</p></div>
+        <div><h3>Practice</h3><p>TryHackMe, pwn.college and pwnable.kr.</p></div>
+        <div><h3>Languages</h3><p>English, French and Arabic.</p></div>
+        </div>
+        </section>
+
+        """)
+    out
+}
+
+fn contact() -> str {
+    """
+    <footer class="contact" id="contact">
+    <h2>I’m looking for a cybersecurity internship.</h2>
+    <a class="mail" href="mailto:$EMAIL">$EMAIL</a>
+    <ul>
+    <li><a href="tel:+21625708778">$PHONE</a></li>
+    <li><a href="$LINKEDIN">LinkedIn</a></li>
+    <li><a href="$GITHUB">GitHub</a></li>
+    <li><a href="Achref-Ferjani.pdf">Résumé (PDF)</a></li>
+    <li>$PLACE</li>
+    </ul>
+    <p class="made">This page is written in <a href="https://blood-lang.org/">Blood</a>. A Blood program writes the HTML. The detection rules, the ink and the demos are Blood compiled to WebAssembly. Nothing you type is sent anywhere.</p>
+    </footer>
+    """
+}
+
+pub fn page() -> str {
+    let out = head()
+    out.push("\n<body>\n")
+    out.push(hero())
+    out.push("\n<main>\n")
+    out.push(experience())
+    out.push(work())
+    out.push(abilities())
+    out.push("</main>\n")
+    out.push(contact())
+    out.push("\n</body>\n</html>\n")
+    out
+}
+
+test "text is escaped" {
+    assert esc("<a href=\"x\">R&D</a>") == "&lt;a href=&quot;x&quot;&gt;R&amp;D&lt;/a&gt;"
+}
+
+test "the page carries every résumé section" {
+    let html = page()
+    for must in [EMAIL, PHONE, LINKEDIN, GITHUB, "E-Tafakna", "EvidenceGuardian", "netmon", "JWTAuditor", "Sigma Detection Lab", "ISSATM", "pwnable.kr", "MITRE ATT&amp;CK"] {
+        assert html.contains(must)
+    }
+    let total: u64 = 0
+    for s in findings() { total += s.count }
+    assert total == 16
+}

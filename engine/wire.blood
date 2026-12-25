@@ -1,0 +1,53 @@
+namespace engine
+
+/// Copy a reply into the page's buffer. A reply that doesn't fit is dropped whole.
+pub fn reply(text: str, mut out: [u8]) -> u32 {
+    let bytes = std.bytes.of_str(text)
+    if bytes.len() > out.len() { return 0 }
+    for i in 0..bytes.len() { out[i] = bytes[i] }
+    bytes.len().to_u32()
+}
+
+pub fn lower(c: u8) -> u8 { if c >= 'A' && c <= 'Z' { c + 32 } else { c } }
+
+pub fn is_space(c: u8) -> bool { c == ' ' || c == '\t' || c == '\n' || c == '\r' }
+
+pub fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+pub fn is_word(c: u8) -> bool {
+    let l = lower(c)
+    (l >= 'a' && l <= 'z') || is_digit(c) || c == '_'
+}
+
+/// Does `needle` sit at `at`, ignoring ASCII case?
+pub fn here(hay: [u8], at: u64, needle: str) -> bool {
+    let n = needle.len()
+    if at + n > hay.len() { return false }
+    for i in 0..n {
+        if lower(hay[at + i]) != lower(needle.byte(i)) { return false }
+    }
+    true
+}
+
+/// `here`, with no word character on either side.
+pub fn word_here(hay: [u8], at: u64, needle: str) -> bool {
+    if !here(hay, at, needle) { return false }
+    if at > 0 && is_word(hay[at - 1]) { return false }
+    let end = at + needle.len()
+    end >= hay.len() || !is_word(hay[end])
+}
+
+pub fn seek(hay: [u8], from: u64, needle: str) -> Option<u64> {
+    for i in from..hay.len() {
+        if here(hay, i, needle) { return .Some(i) }
+    }
+    .None
+}
+
+pub fn has(hay: [u8], needle: str) -> bool { seek(hay, 0, needle).is_some() }
+
+pub fn skip_space(hay: [u8], from: u64) -> u64 {
+    let i = from
+    while i < hay.len() && is_space(hay[i]) { i += 1 }
+    i
+}

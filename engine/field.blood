@@ -1,0 +1,166 @@
+namespace engine
+
+/// One dot of ink. Two plates print the same name: red for attack, blue for defence. In register
+/// they overprint to violet. A hit knocks the red plate loose and the blue plate pulls it back.
+@derive(Copy, Default)
+@repr(C)
+pub struct Dot {
+    x: f32, y: f32,
+    plate: f32, heat: f32,
+    home_x: f32, home_y: f32,
+    vx: f32, vy: f32,
+}
+
+@export("engine_dot_size")
+pub fn dot_size() -> u32 { std.mem.size_of<Dot>().to_u32() }
+
+fn finite(v: f32) -> bool { v - v == 0.0 }
+
+/// A cheap repeatable number in -1..1 for dot `i`.
+@overflow(wrap)
+fn jitter(i: u64, salt: u64) -> f32 {
+    let h = (i + salt * 7919) * 0x9E3779B97F4A7C15
+    let m = (h ^ (h >> 29)) * 0xBF58476D1CE4E5B9
+    ((m >> 40) % 2001).to_f32() / 1000.0 - 1.0
+}
+
+/// Print both plates from one list of points. They start apart and slide into register.
+@export("engine_print")
+pub fn print(points: [f32], mut dots: [Dot], apart: f32) -> u32 {
+    let n = points.len() / 2
+    if dots.len() < n * 2 || !finite(apart) { return 0 }
+    for i in 0..n * 2 {
+        let p = i % n
+        let red = i < n
+        let x = points[p * 2]
+        let y = points[p * 2 + 1]
+        let side: f32 = if red { -1.0 } else { 1.0 }
+        dots[i] = Dot {
+            x: x + side * apart * (1.0f32 + 0.25 * jitter(p, 1)),
+            y: y + side * apart * 0.12 * jitter(p, 2),
+            plate: if red { 0.0 } else { 1.0 },
+            home_x: x, home_y: y,
+            ..Dot.default()
+        }
+    }
+    (n * 2).to_u32()
+}
+
+/// Advance one frame. The pointer pushes red away and draws blue in. Returns the energy left, so
+/// the page can stop drawing when the ink is still.
+@export("engine_step")
+pub fn step(mut dots: [Dot], px: f32, py: f32, reach: f32, dt: f32) -> f32 {
+    if !finite(px) || !finite(py) || !finite(reach) || !finite(dt) || dt <= 0.0 || dt > 3.0 { return 0.0 }
+    let energy: f32 = 0.0
+    let r2 = reach * reach
+    for d in mut dots {
+        let red = d.plate == 0.0
+        let spring: f32 = if red { 0.018 } else { 0.05 }
+        let drag: f32 = if red { 0.10 } else { 0.24 }
+        let ax = (d.home_x - d.x) * spring
+        let ay = (d.home_y - d.y) * spring
+        if reach > 0.0 {
+            let dx = d.x - px
+            let dy = d.y - py
+            let q = dx * dx + dy * dy
+            if q < r2 {
+                let near = 1.0f32 - q / r2
+                let push = near * near * (if red { 2.6f32 } else { -0.5f32 }) / std.f32.sqrt(q + 40.0)
+                ax += dx * push
+                ay += dy * push
+            }
+        }
+        d.vx = (d.vx + ax * dt) * (1.0f32 - drag * std.f32.min(dt, 2.0))
+        d.vy = (d.vy + ay * dt) * (1.0f32 - drag * std.f32.min(dt, 2.0))
+        d.x += d.vx * dt
+        d.y += d.vy * dt
+        d.heat = d.heat * (1.0f32 - 0.02 * std.f32.min(dt, 2.0))
+        let ox = d.home_x - d.x
+        let oy = d.home_y - d.y
+        energy += d.vx * d.vx + d.vy * d.vy + (ox * ox + oy * oy) * 0.01
+    }
+    energy
+}
+
+/// Land a hit. Each class of attack damages the name the way it damages a system.
+@export("engine_strike")
+pub fn strike(mut dots: [Dot], kind: u32, x: f32, y: f32, width: f32) {
+    if !finite(x) || !finite(y) || !finite(width) || width < 1.0 { return }
+    let r = width * 0.36
+    let r2 = r * r
+    let unit = width / 1200.0
+    for i in 0..dots.len() {
+        let d = dots[i]
+        let dx = d.home_x - x
+        let dy = d.home_y - y
+        let q = dx * dx + dy * dy
+        let near = std.f32.max(1.0f32 - q / r2, 0.0)
+        let share: f32 = if d.plate == 0.0 { 1.0 } else { 0.16 }
+        let len = std.f32.sqrt(q + 60.0)
+        let a = jitter(i, 3)
+        let b = jitter(i, 4)
+        let kx: f32 = 0.0
+        let ky: f32 = 0.0
+        match kind {
+            // SQL injection splits the statement: one cut across the full width.
+            0 => {
+                let side: f32 = if dy < 0.0 { -1.0 } else { 1.0 }
+                kx = side * 30.0 + a * 4.0
+                ky = side * 5.0
+                near = 1.0
+            }
+            // XSS bursts out of the element it was put in.
+            1 => {
+                kx = dx / len * 52.0 + a * 16.0
+                ky = dy / len * 52.0 + b * 16.0
+            }
+            // SSRF turns the machine inward.
+            2 => {
+                kx = -dx * 0.16 / unit
+                ky = -dy * 0.16 / unit
+                near = std.f32.sqrt(near)
+            }
+            // A redirect carries everything off to one side.
+            3 => {
+                kx = 58.0f32 + a * 34.0
+                ky = b * 3.0
+                near = std.f32.min(near * 1.6, 1.0)
+            }
+            // Traversal climbs in steps.
+            4 => {
+                let band = std.f32.floor((d.home_x - x + r) / (r * 0.25))
+                ky = -10.0f32 - band * 7.0
+                kx = a * 2.0
+                near = if near > 0.0 { 1.0 } else { 0.0 }
+            }
+            // A forged token swaps the signature: dots trade places at random.
+            5 => {
+                if a > 0.1 {
+                    kx = b * 80.0
+                    ky = jitter(i, 5) * 60.0
+                }
+                near = std.f32.min(near * 1.5, 1.0)
+            }
+            // A second command drops out of the bottom of the first.
+            6 => {
+                ky = 40.0f32 + a * 26.0
+                kx = b * 6.0
+            }
+            // A template evaluates: the hit area spins.
+            7 => {
+                kx = -dy / len * 56.0
+                ky = dx / len * 56.0
+                near = std.f32.sqrt(near)
+            }
+            // Nothing matched. A small ripple.
+            _ => {
+                kx = dx / len * 7.0
+                ky = dy / len * 7.0
+            }
+        }
+        d.vx += kx * near * share * unit
+        d.vy += ky * near * share * unit
+        d.heat = std.f32.max(d.heat, near * share)
+        dots[i] = d
+    }
+}

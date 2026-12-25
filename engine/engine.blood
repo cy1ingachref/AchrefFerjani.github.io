@@ -1,0 +1,5 @@
+namespace engine
+
+/// The entry `blood build` starts from. The page calls the exports directly.
+@export("engine_version")
+pub fn root() -> u32 { 1 }

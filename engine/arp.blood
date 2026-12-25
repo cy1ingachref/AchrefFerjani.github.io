@@ -1,0 +1,20 @@
+namespace engine
+
+/// Watch ARP replies for one address changing hands. Hosts and hardware addresses are small ids.
+/// `table[ip]` holds the last hardware address seen for that ip, plus one; zero is unknown.
+///
+/// Returns 0 for a new or unchanged binding, 1 when the binding moved to another card, and 2 when
+/// that card already answers for a different address, which is what a spoofed gateway looks like.
+@export("engine_arp")
+pub fn arp(mut table: [u32], ip: u32, mac: u32) -> u32 {
+    let at = ip.to_u64()
+    if at >= table.len() || mac == std.u32.MAX { return 0 }
+    let claim = mac + 1
+    let before = table[at]
+    table[at] = claim
+    if before == 0 || before == claim { return 0 }
+    for i in 0..table.len() {
+        if i != at && table[i] == claim { return 2 }
+    }
+    1
+}

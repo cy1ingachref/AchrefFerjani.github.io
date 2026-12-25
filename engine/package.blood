@@ -1,0 +1,6 @@
+/// Everything interactive on the page. No host access: bytes in, bytes out.
+Package {
+    name: "engine"
+    caps: []
+    ffi: Ffi { symbols: ["engine_*"] }
+}

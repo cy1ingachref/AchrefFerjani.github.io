@@ -1,0 +1,112 @@
+namespace engine
+
+fn kinds(s: str) -> Vec<Kind> { [f.kind for f in detect(std.bytes.of_str(s))] }
+
+fn only(s: str, k: Kind) -> bool {
+    let ks = kinds(s)
+    ks.len() == 1 && ks[0] == k
+}
+
+test "each rule fires on its own attack" {
+    assert only("' OR 1=1 --", .Sqli)
+    assert only("1 UNION ALL SELECT name, pass FROM users", .Sqli)
+    assert only("<img src=x onerror=alert(1)>", .Xss)
+    assert only("<script>alert(1)</script>", .Xss)
+    assert only("http://169.254.169.254/latest/meta-data/", .Ssrf)
+    assert only("http://safe.example@127.0.0.1/", .Ssrf)
+    assert only("http://172.20.0.4/admin", .Ssrf)
+    assert only("/login?next=//evil.example", .Redirect)
+    assert only("../../../../etc/passwd", .Traversal)
+    assert only("eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJhZG1pbiJ9.", .Token)
+    assert only("8.8.8.8; cat /etc/hosts", .Command)
+    assert only("{{7*7}}", .Template)
+}
+
+test "encoding does not hide a payload" {
+    assert only("%27%20or%201%3D1", .Sqli)
+    assert only("%2527%2520or%25201%253D1", .Sqli)
+    assert only("1 union/**/select 1", .Sqli)
+    assert only("%2e%2e%2fsecret", .Traversal)
+}
+
+test "ordinary text stays quiet" {
+    for s in [
+        "hello", "O'Brien", "Achref Ferjani", "rock and roll = fun", "cats & dogs", "a < b and b > c",
+        "https://github.com/cy1ingachref", "/search?q=select+a+union&id=4&sh=1", "next=/account", "http://172.40.0.1/",
+        "The session is on; call me at 5", "", "%", "%2", "100% sure",
+    ] {
+        assert kinds(s).len() == 0
+    }
+}
+
+test "the span points at the original bytes" {
+    let f = detect(std.bytes.of_str("id=7%27+or+1=1&x=2"))[0]
+    assert f.start == 4
+    assert f.end == 18
+}
+
+test "detection never reads out of bounds" (seed: u64, mut random: std.Tape) {
+    let n = random.pick(40)
+    let bytes: Vec<u8> = []
+    let alphabet = b"%27'or=<>/.&;|$({}eyJ\\ \"unionselect-"
+    for _ in 0..n { bytes.push(alphabet[random.pick(alphabet.len())]) }
+    for f in detect(bytes) {
+        assert f.start < f.end
+        assert f.end <= bytes.len()
+    }
+    let _ = audit(bytes)
+    let _ = sigma(bytes)
+}
+
+test "the deliberately weak token is HIGH" {
+    // Signed with "secret".
+    let weak = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ.XbPfbIHMI6arZ3Y922BhjWgQzWXcXNrz0ogtVhfEd2o"
+    let said = audit(std.bytes.of_str(weak))
+    assert said.contains("HIGH\tThe signing secret is \"secret\"")
+    assert said.contains("no exp claim")
+}
+
+test "tokens that are not weak, or not tokens" {
+    assert audit(std.bytes.of_str("hello")).starts_with("ERROR")
+    assert audit(std.bytes.of_str("a.b.c")).starts_with("ERROR")
+    let none = audit(std.bytes.of_str("eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJhZG1pbiJ9."))
+    assert none.starts_with("HIGH\tThe algorithm is none")
+    let odd = audit(std.bytes.of_str("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ.AAPfbIHMI6arZ3Y922BhjWgQzWXcXNrz0ogtVhfEd2o"))
+    assert odd.starts_with("PASS")
+}
+
+test "arp: a moved gateway is a spoof" {
+    let table: [u32; 4] = [0; 4]
+    assert arp(mut table, 0, 10) == 0
+    assert arp(mut table, 2, 12) == 0
+    assert arp(mut table, 0, 10) == 0
+    assert arp(mut table, 0, 12) == 2
+    assert arp(mut table, 0, 10) == 1
+    assert arp(mut table, 9, 10) == 0
+}
+
+test "sigma rules fire on the lab's attack events and not on its baseline" {
+    assert sigma(b"{\"EventID\":7045,\"ServiceName\":\"PSEXESVC\"}") == 1
+    assert sigma(b"{\"EventID\":4104,\"ScriptBlockText\":\"iex (New-Object Net.WebClient)\"}") == 2
+    assert sigma(b"{\"EventID\":22,\"QueryName\":\"aekwpqnckzmxobvrfhqtdlznm.example.com\"}") == 3
+    assert sigma(b"{\"EventID\":22,\"QueryName\":\"exfilnode.onion\"}") == 3
+    assert sigma(b"{\"EventID\":10,\"TargetImage\":\"C:\\\\Windows\\\\System32\\\\lsass.exe\",\"GrantedAccess\":\"0x1fffff\"}") == 4
+    assert sigma(b"{\"EventID\":10,\"TargetImage\":\"C:\\\\Windows\\\\System32\\\\lsass.exe\",\"GrantedAccess\":\"0x1000\"}") == 0
+    assert sigma(b"{\"EventID\":7045,\"ServiceName\":\"Spooler\"}") == 0
+    assert sigma(b"{\"EventID\":22,\"QueryName\":\"mail.google.com\"}") == 0
+}
+
+test "ink returns to register after any hit" {
+    let points: [f32; 8] = [100.0, 100.0, 300.0, 120.0, 500.0, 200.0, 700.0, 90.0]
+    let dots: [Dot; 8] = [Dot.default(); 8]
+    assert print(points, mut dots, 0.0) == 8
+    for kind in 0..9u32 {
+        strike(mut dots, kind, 310.0, 130.0, 800.0)
+        assert step(mut dots, 0.0, 0.0, 0.0, 1.0) > 0.0
+        for _ in 0..900 { let _ = step(mut dots, 0.0, 0.0, 0.0, 1.0) }
+        for d in dots {
+            assert std.f32.abs(d.x - d.home_x) < 0.5
+            assert std.f32.abs(d.y - d.home_y) < 0.5
+        }
+    }
+}

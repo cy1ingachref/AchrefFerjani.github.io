@@ -1,0 +1,112 @@
+namespace engine
+
+fn decode_part(part: [u8]) -> Option<Vec<u8>> {
+    let out = Vec.new<u8>()
+    let bits: u32 = 0
+    let held: u32 = 0
+    for c in part {
+        let v: u32 = 0
+        if c >= 'A' && c <= 'Z' {
+            v = c.to_u32() - 65
+        } else if c >= 'a' && c <= 'z' {
+            v = c.to_u32() - 71
+        } else if is_digit(c) {
+            v = c.to_u32() + 4
+        } else if c == '-' || c == '+' {
+            v = 62
+        } else if c == '_' || c == '/' {
+            v = 63
+        } else {
+            return .None
+        }
+        bits = bits * 64 + v
+        held += 6
+        if held >= 8 {
+            held -= 8
+            let scale: u32 = 1u32 << held
+            out.push((bits / scale).to_u8())
+            bits = bits % scale
+        }
+    }
+    .Some(move out)
+}
+
+/// The value of a top-level string field. Enough JSON for a JWT header.
+fn text_field(json: [u8], name: str) -> Option<str> {
+    let key = "\"$name\""
+    let .Some(at) = seek(json, 0, key) else { return .None }
+    let i = skip_space(json, at + key.len())
+    if i >= json.len() || json[i] != ':' { return .None }
+    i = skip_space(json, i + 1)
+    if i >= json.len() || json[i] != '"' { return .None }
+    let out = std.bytes.Bytes.new()
+    for j in (i + 1)..json.len() {
+        if json[j] == '"' { return try { .Some(out.to_str()?) } catch { std.Malformed => .None } }
+        out.push_byte(json[j])
+    }
+    .None
+}
+
+pub fn alg_of(header: [u8]) -> Option<str> {
+    let .Some(json) = decode_part(header) else { return .None }
+    text_field(json, "alg")
+}
+
+const WEAK: [str; 20] = [
+    "secret", "password", "changeme", "123456", "12345678", "admin", "test", "key", "jwt", "jwtsecret",
+    "your-256-bit-secret", "supersecret", "secretkey", "mysecret", "default", "letmein", "qwerty", "token",
+    "private", "s3cr3t",
+]
+
+pub fn crack(signed: [u8], signature: [u8]) -> Option<str> {
+    for guess in WEAK {
+        if std.crypto.hmac_sha256_verify(std.bytes.of_str(guess), signed, signature) { return .Some(guess.clone()) }
+    }
+    .None
+}
+
+fn dots_in(t: [u8]) -> Vec<u64> {
+    let at: Vec<u64> = []
+    for i in 0..t.len() {
+        if t[i] == '.' { at.push(i) }
+    }
+    at
+}
+
+/// One line per finding: severity, then the sentence.
+pub fn audit(raw: [u8]) -> str {
+    let from = skip_space(raw, 0)
+    let to = raw.len()
+    while to > from && is_space(raw[to - 1]) { to -= 1 }
+    let t = raw[from..to]
+    let cuts = dots_in(t)
+    if cuts.len() != 2 { return "ERROR\tThat isn't a JWT. A JWT has three parts separated by dots.\n" }
+    let head = t[0..cuts[0]]
+    let body = t[cuts[0] + 1..cuts[1]]
+    let sign = t[cuts[1] + 1..t.len()]
+    let .Some(alg) = alg_of(head) else { return "ERROR\tThe header doesn't decode to JSON with an alg field.\n" }
+    let .Some(claims) = decode_part(body) else { return "ERROR\tThe payload isn't valid base64url.\n" }
+    let out = ""
+    let a = std.bytes.of_str(alg)
+    if word_here(a, 0, "none") {
+        out.push("HIGH\tThe algorithm is none, so nobody has to sign it.\n")
+    } else if sign.len() == 0 {
+        out.push("HIGH\tThe signature is empty.\n")
+    } else if word_here(a, 0, "HS256") {
+        if decode_part(sign) is .Some(mac) {
+            if crack(t[0..cuts[1]], mac) is .Some(word) {
+                out.push("HIGH\tThe signing secret is \"$word\". Anyone who guesses it can forge a token.\n")
+            } else {
+                out.push("PASS\tThe HS256 secret isn't one of the 20 weak ones tried here.\n")
+            }
+        }
+    } else {
+        out.push("PASS\tSigned with $alg. Checking that needs the key, so only the claims were read.\n")
+    }
+    if !has(claims, "\"exp\"") { out.push("MEDIUM\tThere is no exp claim, so the token never expires.\n") }
+    if !has(claims, "\"aud\"") { out.push("LOW\tThere is no aud claim, so any service might accept it.\n") }
+    out
+}
+
+@export("engine_audit")
+pub fn audit_wire(token: [u8], mut out: [u8]) -> u32 { reply(audit(token), mut out) }

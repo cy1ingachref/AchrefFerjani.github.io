@@ -1,0 +1,2 @@
+/// Writes the whole page to a file. Edit `content.blood` to change what it says.
+Package { name: "site", entry: "site.main", caps: [.Fs, .Env, .Stdio] }

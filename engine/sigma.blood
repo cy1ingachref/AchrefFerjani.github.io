@@ -1,0 +1,74 @@
+namespace engine
+
+/// The four rules from github.com/cy1ingachref/sigma-lab, ported to Blood. They read the same JSON
+/// lines as the originals.
+fn event_is(line: [u8], id: str) -> bool {
+    let .Some(at) = seek(line, 0, "\"EventID\"") else { return false }
+    let i = skip_space(line, at + 9)
+    if i >= line.len() || line[i] != ':' { return false }
+    word_here(line, skip_space(line, i + 1), id)
+}
+
+/// The raw text of a string field, escapes left alone.
+fn field(line: [u8], name: str) -> str {
+    let key = "\"$name\""
+    let .Some(at) = seek(line, 0, key) else { return "" }
+    let i = skip_space(line, at + key.len())
+    if i >= line.len() || line[i] != ':' { return "" }
+    i = skip_space(line, i + 1)
+    if i >= line.len() || line[i] != '"' { return "" }
+    let out = std.bytes.Bytes.new()
+    let j = i + 1
+    while j < line.len() && line[j] != '"' {
+        if line[j] == '\\' && j + 1 < line.len() {
+            out.push_byte(line[j])
+            j += 1
+        }
+        out.push_byte(line[j])
+        j += 1
+    }
+    try { out.to_str()? } catch { std.Malformed => "" }
+}
+
+fn ends(t: [u8], tail: str) -> bool { t.len() >= tail.len() && here(t, t.len() - tail.len(), tail) }
+
+/// `[a-z0-9]{25,}\.`
+fn long_label(t: [u8]) -> bool {
+    let run: u64 = 0
+    for c in t {
+        let l = lower(c)
+        if (l >= 'a' && l <= 'z') || is_digit(l) {
+            run += 1
+        } else {
+            if c == '.' && run >= 25 { return true }
+            run = 0
+        }
+    }
+    false
+}
+
+/// 0 for no match, else the rule's place in the list below.
+pub fn sigma(line: [u8]) -> u32 {
+    if event_is(line, "7045") {
+        if has(std.bytes.of_str(field(line, "ServiceName")), "PSEXESVC") { return 1 }
+    }
+    if event_is(line, "4104") {
+        let text = std.bytes.of_str(field(line, "ScriptBlockText"))
+        for sign in ["iex", "invoke-webrequest", "downloadstring", "-enc "] {
+            if has(text, sign) { return 2 }
+        }
+    }
+    if event_is(line, "22") {
+        let name = std.bytes.of_str(field(line, "QueryName"))
+        if long_label(name) || ends(name, ".onion") { return 3 }
+    }
+    if event_is(line, "10") {
+        let image = std.bytes.of_str(field(line, "TargetImage"))
+        let access = std.bytes.of_str(field(line, "GrantedAccess"))
+        if ends(image, "lsass.exe") && access.len() == 8 && here(access, 0, "0x1fffff") { return 4 }
+    }
+    0
+}
+
+@export("engine_sigma")
+pub fn sigma_wire(line: [u8]) -> u32 { sigma(line) }

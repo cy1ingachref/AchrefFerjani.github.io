@@ -1,0 +1,315 @@
+namespace engine
+
+/// The payload after decoding. `at[i]` is where byte `i` started in what the visitor typed, so a
+/// match on `%27 or 1=1` can still be underlined in the original text.
+struct Folded { text: Vec<u8>, at: Vec<u64> }
+
+fn hex(c: u8) -> Option<u8> {
+    let l = lower(c)
+    if is_digit(c) { return .Some(c - 48) }
+    if l >= 'a' && l <= 'f' { return .Some(l - 87) }
+    .None
+}
+
+/// Undo one layer of URL encoding and read SQL comments as spaces.
+fn unwrap_once(move f: Folded) -> Folded {
+    let out = Folded { text: [], at: [] }
+    let n = f.text.len()
+    let i: u64 = 0
+    while i < n {
+        let c = f.text[i]
+        let from = f.at[i]
+        if c == '%' && i + 2 < n {
+            if hex(f.text[i + 1]) is .Some(hi) {
+                if hex(f.text[i + 2]) is .Some(lo) {
+                    out.text.push(hi * 16 + lo)
+                    out.at.push(from)
+                    i += 3
+                    continue
+                }
+            }
+        }
+        if c == '/' && i + 1 < n && f.text[i + 1] == '*' {
+            if seek(f.text, i + 2, "*/") is .Some(close) {
+                out.text.push(' ')
+                out.at.push(from)
+                i = close + 2
+                continue
+            }
+        }
+        out.text.push(if c == '+' { ' ' } else { c })
+        out.at.push(from)
+        i += 1
+    }
+    out.at.push(f.at[n])
+    out
+}
+
+fn fold(src: [u8]) -> Folded {
+    let f = Folded { text: [], at: [] }
+    for i in 0..src.len() {
+        f.text.push(src[i])
+        f.at.push(i)
+    }
+    f.at.push(src.len())
+    unwrap_once(unwrap_once(move f))
+}
+
+@derive(Copy, Eq, Show)
+pub struct Span { start: u64, end: u64 }
+
+fn span(start: u64, end: u64) -> Option<Span> { .Some(Span { start, end }) }
+
+@derive(Copy, Eq, Show)
+pub enum Kind { Sqli, Xss, Ssrf, Redirect, Traversal, Token, Command, Template }
+
+pub const KINDS: [Kind; 8] = [.Sqli, .Xss, .Ssrf, .Redirect, .Traversal, .Token, .Command, .Template]
+
+pub struct Rule { id: u64, name: str, cwe: str, why: str }
+
+pub fn rule(k: Kind) -> Rule {
+    match k {
+        .Sqli => Rule { id: 0, name: "SQL injection", cwe: "CWE-89", why: "The input closes a string or adds its own SQL to the query." }
+        .Xss => Rule { id: 1, name: "Cross-site scripting", cwe: "CWE-79", why: "The input would run as script in another visitor's browser." }
+        .Ssrf => Rule { id: 2, name: "Server-side request forgery", cwe: "CWE-918", why: "The URL points the server at an address only it can reach." }
+        .Redirect => Rule { id: 3, name: "Open redirect", cwe: "CWE-601", why: "A redirect parameter sends the visitor to another site." }
+        .Traversal => Rule { id: 4, name: "Path traversal", cwe: "CWE-22", why: "The path climbs out of the folder it should stay in." }
+        .Token => Rule { id: 5, name: "Unsigned JWT", cwe: "CWE-347", why: "The token says alg none, so anyone can write their own." }
+        .Command => Rule { id: 6, name: "Command injection", cwe: "CWE-78", why: "The input ends one shell command and starts another." }
+        .Template => Rule { id: 7, name: "Template injection", cwe: "CWE-1336", why: "The server would evaluate the expression between the braces." }
+    }
+}
+
+// ── The rules ────────────────────────────────────────────────────────────────
+
+/// `or 1=1`, `and 'a'='a'`: a boolean word, then a comparison close behind it.
+fn tautology(t: [u8], from: u64) -> Option<u64> {
+    let i = skip_space(t, from)
+    if !word_here(t, i, "or") && !word_here(t, i, "and") && !here(t, i, "||") { return .None }
+    let stop = std.num.min(t.len(), i + 40)
+    for j in i..stop {
+        if t[j] == '=' || t[j] == '<' || t[j] == '>' || word_here(t, j, "like") {
+            let end = skip_space(t, j + 1)
+            while end < t.len() && !is_space(t[end]) { end += 1 }
+            return .Some(end)
+        }
+    }
+    .None
+}
+
+fn sqli(t: [u8]) -> Option<Span> {
+    for i in 0..t.len() {
+        let c = t[i]
+        if c == '\'' || c == '"' || c == ')' || is_digit(c) {
+            if tautology(t, i + 1) is .Some(end) { return span(i, end) }
+        }
+        if c == '\'' || c == '"' {
+            let j = skip_space(t, i + 1)
+            if here(t, j, "--") || here(t, j, "#") { return span(i, j + 1) }
+            if here(t, j, ";") { return span(i, j + 1) }
+        }
+        if word_here(t, i, "union") {
+            let j = skip_space(t, i + 5)
+            if word_here(t, j, "all") { j = skip_space(t, j + 3) }
+            if word_here(t, j, "select") { return span(i, j + 6) }
+        }
+        if c == ';' {
+            let j = skip_space(t, i + 1)
+            for verb in ["drop", "delete", "insert", "update", "alter", "select"] {
+                if word_here(t, j, verb) { return span(i, j + verb.len()) }
+            }
+        }
+        for call in ["sleep(", "benchmark(", "pg_sleep(", "waitfor delay"] {
+            if here(t, i, call) && (i == 0 || !is_word(t[i - 1])) { return span(i, i + call.len()) }
+        }
+    }
+    .None
+}
+
+/// An attribute such as `onerror=` inside the tag that opened at `from`.
+fn handler(t: [u8], from: u64) -> Option<u64> {
+    for i in from..t.len() {
+        if t[i] == '>' { return .None }
+        if i > 0 && here(t, i, "on") && !is_word(t[i - 1]) {
+            let j = i + 2
+            while j < t.len() && is_word(t[j]) { j += 1 }
+            let eq = skip_space(t, j)
+            if j > i + 3 && eq < t.len() && t[eq] == '=' { return .Some(eq + 1) }
+        }
+    }
+    .None
+}
+
+fn xss(t: [u8]) -> Option<Span> {
+    for i in 0..t.len() {
+        if t[i] == '<' {
+            for tag in ["<script", "<iframe", "<object", "<embed"] {
+                if here(t, i, tag) { return span(i, i + tag.len()) }
+            }
+            if handler(t, i + 1) is .Some(end) { return span(i, end) }
+        }
+        if here(t, i, "javascript:") { return span(i, i + 11) }
+    }
+    .None
+}
+
+fn host_end(t: [u8], from: u64) -> u64 {
+    let i = from
+    while i < t.len() && t[i] != '/' && t[i] != '?' && t[i] != '#' && !is_space(t[i]) { i += 1 }
+    i
+}
+
+fn internal(host: [u8]) -> bool {
+    for whole in ["localhost", "metadata.google.internal", "2130706433", "0x7f000001", "2852039166"] {
+        if here(host, 0, whole) && (host.len() == whole.len() || host[whole.len()] == ':') { return true }
+    }
+    for start in ["127.", "10.", "192.168.", "169.254.", "0.0.0.0", "[::1]", "[::ffff:", "[fd"] {
+        if here(host, 0, start) { return true }
+    }
+    // 172.16.0.0 to 172.31.255.255
+    if here(host, 0, "172.") && host.len() > 6 && host[6] == '.' {
+        if !is_digit(host[4]) || !is_digit(host[5]) { return false }
+        let second = (host[4] - 48) * 10 + (host[5] - 48)
+        return second >= 16 && second <= 31
+    }
+    false
+}
+
+fn ssrf(t: [u8]) -> Option<Span> {
+    for i in 0..t.len() {
+        for scheme in ["file://", "gopher://", "dict://"] {
+            if here(t, i, scheme) { return span(i, i + scheme.len()) }
+        }
+        for scheme in ["http://", "https://"] {
+            if here(t, i, scheme) {
+                let from = i + scheme.len()
+                let end = host_end(t, from)
+                // The real host follows any `user@`.
+                for j in from..end {
+                    if t[j] == '@' { from = j + 1 }
+                }
+                if internal(t[from..end]) { return span(i, end) }
+            }
+        }
+    }
+    .None
+}
+
+fn redirect(t: [u8]) -> Option<Span> {
+    for i in 0..t.len() {
+        for name in ["next", "url", "redirect", "redirect_uri", "redirect_url", "return", "return_to", "returnurl", "goto", "dest", "continue"] {
+            if word_here(t, i, name) {
+                let eq = i + name.len()
+                if eq < t.len() && t[eq] == '=' {
+                    let v = eq + 1
+                    for away in ["//", "http://", "https://", "/\\"] {
+                        if here(t, v, away) { return span(i, host_end(t, v + away.len())) }
+                    }
+                }
+            }
+        }
+    }
+    .None
+}
+
+fn traversal(t: [u8]) -> Option<Span> {
+    for i in 0..t.len() {
+        if here(t, i, "../") || here(t, i, "..\\") {
+            let end = i
+            while end < t.len() && !is_space(t[end]) && t[end] != '&' { end += 1 }
+            return span(i, end)
+        }
+        for file in ["/etc/passwd", "/etc/shadow", "/proc/self/"] {
+            if here(t, i, file) { return span(i, i + file.len()) }
+        }
+    }
+    .None
+}
+
+fn unsigned_token(t: [u8]) -> Option<Span> {
+    for i in 0..t.len() {
+        if t[i] == 'e' && here(t, i, "eyJ") && (i == 0 || !is_word(t[i - 1])) {
+            let dot = i
+            while dot < t.len() && t[dot] != '.' && !is_space(t[dot]) { dot += 1 }
+            if dot < t.len() && t[dot] == '.' {
+                if alg_of(t[i..dot]) is .Some(alg) {
+                    if here(std.bytes.of_str(alg), 0, "none") { return span(i, dot) }
+                }
+            }
+        }
+    }
+    .None
+}
+
+fn command(t: [u8]) -> Option<Span> {
+    for i in 0..t.len() {
+        let c = t[i]
+        let j: u64 = 0
+        if here(t, i, "$(") || here(t, i, "&&") || here(t, i, "||") {
+            j = skip_space(t, i + 2)
+        } else if c == ';' || c == '|' || c == '`' || c == '&' || c == '\n' {
+            j = skip_space(t, i + 1)
+        } else {
+            continue
+        }
+        for path in ["/bin/", "/usr/bin/"] {
+            if here(t, j, path) { j += path.len() }
+        }
+        for tool in ["cat", "id", "whoami", "curl", "wget", "nc", "ncat", "bash", "sh", "ping", "ls", "uname", "powershell", "python", "python3", "rm"] {
+            // `&id=4` is a query string, not a command.
+            let end = j + tool.len()
+            if word_here(t, j, tool) && !(end < t.len() && t[end] == '=') { return span(i, end) }
+        }
+    }
+    .None
+}
+
+fn template(t: [u8]) -> Option<Span> {
+    for i in 0..t.len() {
+        for pair in [("{{", "}}"), ("$${", "}"), ("<%", "%>"), ("#{", "}")] {
+            if here(t, i, pair.0) {
+                if seek(t, i + 2, pair.1) is .Some(close) { return span(i, close + pair.1.len()) }
+            }
+        }
+    }
+    .None
+}
+
+fn look(k: Kind, t: [u8]) -> Option<Span> {
+    match k {
+        .Sqli => sqli(t)
+        .Xss => xss(t)
+        .Ssrf => ssrf(t)
+        .Redirect => redirect(t)
+        .Traversal => traversal(t)
+        .Token => unsigned_token(t)
+        .Command => command(t)
+        .Template => template(t)
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub struct Finding { kind: Kind, start: u64, end: u64 }
+
+/// Every rule that fires, with the bytes it fired on in the original input.
+pub fn detect(src: [u8]) -> Vec<Finding> {
+    let f = fold(src)
+    let found: Vec<Finding> = []
+    for k in KINDS {
+        if look(k, f.text) is .Some(s) {
+            found.push(Finding { kind: k, start: f.at[s.start], end: f.at[s.end] })
+        }
+    }
+    found
+}
+
+/// One line per finding: id, name, CWE, start, end, reason.
+@export("engine_detect")
+pub fn detect_wire(src: [u8], mut out: [u8]) -> u32 {
+    let text = ""
+    for f in detect(src) {
+        let r = rule(f.kind)
+        text.push("${r.id}\t${r.name}\t${r.cwe}\t${f.start}\t${f.end}\t${r.why}\n")
+    }
+    reply(text, mut out)
+}

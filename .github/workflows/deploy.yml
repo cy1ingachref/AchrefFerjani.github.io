@@ -1,4 +1,4 @@
-name: Deploy to GitHub Pages
+name: Build and deploy
 
 on:
   push:
@@ -15,44 +15,27 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
-      - name: Install dependencies
-        run: npm ci
-
-      # GitHub Pages serves the site from /<repo-name>/. The repo name is
-      # derived from the repository so this workflow is portable across repos.
-      - name: Build
-        run: |
-          REPO="$(echo '${{ github.repository }}' | cut -d'/' -f2)"
-          BASE_PATH="/${REPO}"
-          echo "Setting BASE_PATH=${BASE_PATH}"
-          BASE_PATH="${BASE_PATH}" npm run build
-        env:
-          VITE_BASE_URL: https://${{ github.repository_owner }}.github.io/$(echo '${{ github.repository }}' | cut -d'/' -f2)
-
-      - name: Upload artifact
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: build
-
   deploy:
-    needs: build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - name: Deploy to GitHub Pages
-        id: deployment
+      - uses: actions/checkout@v4
+      - name: Install Blood
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends clang-19 lld-19
+          mkdir -p "$HOME/bin" "$HOME/blood"
+          ln -s /usr/bin/clang-19 "$HOME/bin/clang"
+          ln -s /usr/bin/wasm-ld-19 "$HOME/bin/wasm-ld"
+          curl -fsSL -o /tmp/blood.tar.gz https://github.com/anomalyco/blood/releases/download/v0.0.23/blood-0.0.23-linux-x86_64.tar.gz
+          echo "22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a  /tmp/blood.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/blood.tar.gz -C "$HOME/blood"
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+          echo "$HOME/blood" >> "$GITHUB_PATH"
+      - run: sh build.sh
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+      - id: deployment
         uses: actions/deploy-pages@v4

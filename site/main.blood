@@ -1,0 +1,19 @@
+namespace site
+
+/// `site OUT.html`
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.len() != 1 {
+        std.sys.Stdio.eprintln("usage: site OUT.html")
+        return 2
+    }
+    try {
+        std.sys.write_text(args[0], page())?
+        0
+    } catch {
+        std.sys.IoError { path, .. } => {
+            std.sys.Stdio.eprintln("could not write $path")
+            1
+        }
+    }
+}
