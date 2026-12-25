@@ -37,7 +37,7 @@ nav a { text-decoration: none; padding-block: .3rem; }
 nav a:hover { text-decoration: underline; text-decoration-thickness: 3px; }
 nav .resume { margin-left: auto; text-decoration: underline; }
 .plate { position: relative; flex: 1 1 auto; display: grid; align-items: center; min-height: 15rem; touch-action: pan-y; cursor: crosshair; }
-h1 { font-weight: 900; font-stretch: 125%; line-height: .84; letter-spacing: -.045em; font-size: min(21.5vw, 37svh); margin-left: -.045em; padding-block: .06em; user-select: none; }
+h1 { font-weight: 900; font-stretch: 125%; line-height: .84; letter-spacing: -.045em; font-size: min(21.5vw, 33svh); margin-left: -.045em; padding-block: .06em; user-select: none; }
 h1 span { display: block; width: max-content; }
 .inked h1 { color: transparent; }
 #ink { position: absolute; left: 0; top: 0; width: 100%; pointer-events: none; mix-blend-mode: multiply; }
@@ -90,15 +90,12 @@ li + li { margin-top: .5rem; }
 #lan { width: 100%; height: auto; }
 #lan text { font: 600 16px Archivo, sans-serif; text-anchor: middle; fill: var(--ink); }
 #lan circle { fill: var(--blue); }
-#lan .wire { fill: none; stroke: var(--tint); stroke-width: 6; }
-#lan .direct { stroke: var(--blue); }
-#lan .attacker circle { fill: var(--tint); }
-#lan .packet { fill: var(--ink); offset-path: path("M90 60 H470"); animation: travel 2.2s linear infinite; }
-.spoofed .direct { stroke: var(--tint) !important; }
-.spoofed .detour { stroke: var(--red) !important; }
-.spoofed .attacker circle { fill: var(--red) !important; }
-.spoofed .packet { offset-path: path("M90 60 L280 190 L470 60") !important; }
-@keyframes travel { to { offset-distance: 100%; } }
+#lan .wire { fill: none; stroke: var(--blue); stroke-width: 6; stroke-linejoin: round; transition: stroke .25s; }
+#lan .ghost { stroke: var(--tint); }
+#lan .attacker circle { fill: var(--tint); transition: fill .25s; }
+#lan #packets circle { fill: var(--ink); }
+#lan.spoofed #route { stroke: var(--red); }
+#lan.spoofed .attacker circle { fill: var(--red); }
 textarea { width: 100%; border: 2px solid var(--ink); padding: .8rem; background: var(--paper); font: 400 .85rem/1.6 var(--mono); font-stretch: 78%; resize: vertical; overflow-wrap: anywhere; }
 .demo label { margin-bottom: -.6rem; }
 .audit { list-style: none; padding: 0; display: grid; gap: .5rem; width: 100%; }
@@ -130,6 +127,46 @@ textarea { width: 100%; border: 2px solid var(--ink); padding: .8rem; background
 .contact li { margin: 0; } .contact li a { display: inline-block; padding-block: .4rem; }
 .made { margin-top: clamp(3rem, 7vw, 6rem); max-width: 66ch; }
 
+/* Ink spreads from one section into the next in the same dots the name is made of. */
+.work, .contact { position: relative; }
+.work::before, .contact::before { content: ""; position: absolute; left: 0; right: 0; bottom: calc(100% - 1px); height: 70px; pointer-events: none; color: var(--red);
+  background:
+    radial-gradient(circle, currentColor 1.6px, #0000 2.2px) 0 0 / 14px 14px repeat-x,
+    radial-gradient(circle, currentColor 3px, #0000 3.6px) 7px 13px / 14px 14px repeat-x,
+    radial-gradient(circle, currentColor 4.6px, #0000 5.2px) 0 26px / 14px 14px repeat-x,
+    radial-gradient(circle, currentColor 6.2px, #0000 6.8px) 7px 39px / 14px 14px repeat-x,
+    radial-gradient(circle, currentColor 8px, #0000 8.6px) 0 50px / 14px 14px repeat-x,
+    linear-gradient(currentColor, currentColor) 0 60px / 100% 10px no-repeat; }
+.contact::before { color: var(--blue); }
+.hero { padding-bottom: 5.5rem; }
+.skills { padding-bottom: calc(clamp(3.5rem, 8vw, 7rem) + 4rem); }
+
+/* Motion. The .motion class is only set when the visitor hasn't asked for less of it. */
+button { transition: background-color .15s, color .15s, border-color .15s, transform .12s; }
+button:active, .down { transform: translateY(3px); }
+.ammo button:active { transform: none; }
+.motion h2:not(.in) { opacity: 0; }
+.motion h2.in { animation: register .75s cubic-bezier(.2, .9, .25, 1); }
+@keyframes register {
+  from { color: transparent; text-shadow: -.42em 0 0 var(--plate-a, #ff4a3a), .42em .02em 0 var(--plate-b, #2c39f5); }
+  70% { color: transparent; }
+  to { text-shadow: 0 0 0 var(--plate-a, #ff4a3a), 0 0 0 var(--plate-b, #2c39f5); }
+}
+.work h2 { --plate-a: #fff; } .contact h2 { --plate-b: #fff; }
+.motion .bars i { transform: scaleY(0); transform-origin: bottom; transition: transform .55s cubic-bezier(.2, 1.3, .4, 1); }
+.motion .tally.in .bars i { transform: none; }
+.motion .verdict strong { display: inline-block; animation: stamp .3s cubic-bezier(.2, 1.4, .4, 1); transform-origin: left; }
+.motion mark { background: linear-gradient(var(--red), var(--red)) no-repeat 0 0 / 100% 100%; animation: sweep .4s ease-out; -webkit-box-decoration-break: slice; }
+.motion .audit li { animation: stamp .3s cubic-bezier(.2, 1.4, .4, 1) backwards; transform-origin: left; }
+@keyframes stamp { from { opacity: 0; transform: scale(1.18); } }
+@keyframes sweep { from { background-size: 0 100%; } }
+.log strong { display: none; }
+.log .hit strong { display: block; }
+.log .reading { background: var(--tint); }
+.motion .log .hit { animation: flag .35s ease-out; }
+@keyframes flag { from { background: #fff; } }
+@media (min-width: 861px) { .about { position: sticky; top: 2rem; } }
+
 @media (max-width: 860px) {
   .desk, .report, .jobs, .project, .school, .skills dl > div { grid-template-columns: minmax(0, 1fr); }
   .hero { min-height: 0; }
@@ -142,5 +179,4 @@ textarea { width: 100%; border: 2px solid var(--ink); padding: .8rem; background
 }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
-  #lan .packet { animation: none; offset-distance: 25%; }
 }

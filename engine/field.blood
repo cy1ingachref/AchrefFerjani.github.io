@@ -46,28 +46,55 @@ pub fn print(points: [f32], mut dots: [Dot], apart: f32) -> u32 {
     (n * 2).to_u32()
 }
 
-/// Advance one frame. The pointer pushes red away and draws blue in. Returns the energy left, so
-/// the page can stop drawing when the ink is still.
+/// A cheap periodic sine.
+fn wave(a: f32) -> f32 {
+    let t = a * 0.15915494 + 0.5
+    let p = t - std.f32.floor(t) - 0.5
+    p * (8.0f32 - 16.0 * std.f32.abs(p))
+}
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Hand { x: f32, y: f32, dx: f32, dy: f32, reach: f32 }
+
+/// Advance one frame. The pointer parts the plates and drags wet ink along with it. `fall` is how
+/// far the red plate has dripped as the page scrolls. Hot ink also swirls. Returns the energy left,
+/// so the page can stop drawing when the ink is still.
 @export("engine_step")
-pub fn step(mut dots: [Dot], px: f32, py: f32, reach: f32, dt: f32) -> f32 {
-    if !finite(px) || !finite(py) || !finite(reach) || !finite(dt) || dt <= 0.0 || dt > 3.0 { return 0.0 }
+pub fn step_wire(mut dots: [Dot], x: f32, y: f32, dx: f32, dy: f32, reach: f32, fall: f32, time: f32, dt: f32) -> f32 {
+    step(mut dots, Hand { x, y, dx, dy, reach }, fall, time, dt)
+}
+
+pub fn step(mut dots: [Dot], hand: Hand, fall: f32, time: f32, dt: f32) -> f32 {
+    for v in [hand.x, hand.y, hand.dx, hand.dy, hand.reach, fall, time, dt] {
+        if !finite(v) { return 0.0 }
+    }
+    if dt <= 0.0 || dt > 3.0 { return 0.0 }
     let energy: f32 = 0.0
+    let reach = hand.reach
     let r2 = reach * reach
-    for d in mut dots {
+    for i in 0..dots.len() {
+        let d = dots[i]
         let red = d.plate == 0.0
         let spring: f32 = if red { 0.018 } else { 0.05 }
         let drag: f32 = if red { 0.10 } else { 0.24 }
+        let rest_y = if red && fall > 0.0 { d.home_y + fall * (0.55f32 + 0.45 * jitter(i, 6)) } else { d.home_y }
         let ax = (d.home_x - d.x) * spring
-        let ay = (d.home_y - d.y) * spring
+        let ay = (rest_y - d.y) * spring
+        if d.heat > 0.02 {
+            ax += wave(d.y * 0.021 + time) * d.heat * 0.9
+            ay += wave(d.x * 0.017 - time * 0.8) * d.heat * 0.9
+        }
         if reach > 0.0 {
-            let dx = d.x - px
-            let dy = d.y - py
+            let dx = d.x - hand.x
+            let dy = d.y - hand.y
             let q = dx * dx + dy * dy
             if q < r2 {
                 let near = 1.0f32 - q / r2
                 let push = near * near * (if red { 2.6f32 } else { -0.5f32 }) / std.f32.sqrt(q + 40.0)
-                ax += dx * push
-                ay += dy * push
+                let drag_along = near * near * (if red { 0.11f32 } else { 0.035f32 })
+                ax += dx * push + hand.dx * drag_along
+                ay += dy * push + hand.dy * drag_along
             }
         }
         d.vx = (d.vx + ax * dt) * (1.0f32 - drag * std.f32.min(dt, 2.0))
@@ -76,24 +103,61 @@ pub fn step(mut dots: [Dot], px: f32, py: f32, reach: f32, dt: f32) -> f32 {
         d.y += d.vy * dt
         d.heat = d.heat * (1.0f32 - 0.02 * std.f32.min(dt, 2.0))
         let ox = d.home_x - d.x
-        let oy = d.home_y - d.y
+        let oy = rest_y - d.y
         energy += d.vx * d.vx + d.vy * d.vy + (ox * ox + oy * oy) * 0.01
+        dots[i] = d
     }
     energy
 }
 
-/// Land a hit. Each class of attack damages the name the way it damages a system.
+/// The payload in flight: a stream of red dots thrown from one point to another. `t` runs from 0 to
+/// 1.35, when the last of the tail has landed. Dots not in flight wait off the page.
+@export("engine_shot")
+pub fn shot(mut trail: [Dot], x0: f32, y0: f32, x1: f32, y1: f32, t: f32) {
+    for v in [x0, y0, x1, y1, t] {
+        if !finite(v) { return }
+    }
+    let n = trail.len()
+    let dx = x1 - x0
+    let dy = y1 - y0
+    let lift = std.f32.sqrt(dx * dx + dy * dy) * 0.22
+    for i in 0..n {
+        let s = t - 0.35f32 * i.to_f32() / n.to_f32()
+        if s <= 0.0 || s >= 1.0 {
+            trail[i] = Dot { x: -999.0, y: -999.0, ..Dot.default() }
+            continue
+        }
+        let go = s * (0.45f32 + 0.55 * s)
+        let speed = 0.45f32 + 1.1 * s
+        let loose = 3.0f32 + 12.0 * (1.0f32 - s)
+        trail[i] = Dot {
+            x: x0 + dx * go + jitter(i, 7) * loose,
+            y: y0 + dy * go - lift * 4.0 * go * (1.0f32 - go) + jitter(i, 8) * loose,
+            vx: dx * speed * 0.03,
+            vy: (dy - lift * 4.0 * (1.0f32 - 2.0 * go)) * speed * 0.03,
+            heat: 1.0f32 - s * 0.5,
+            ..Dot.default()
+        }
+    }
+}
+
+/// Land a hit. Each class of attack damages the name the way it damages a system. The damage
+/// spreads: one call kicks only the dots between `from` and `to` pixels from the impact, so the page
+/// can run the front outward over several frames.
 @export("engine_strike")
-pub fn strike(mut dots: [Dot], kind: u32, x: f32, y: f32, width: f32) {
-    if !finite(x) || !finite(y) || !finite(width) || width < 1.0 { return }
+pub fn strike(mut dots: [Dot], kind: u32, x: f32, y: f32, width: f32, from: f32, to: f32) {
+    if !finite(x) || !finite(y) || !finite(width) || !finite(from) || !finite(to) || width < 1.0 { return }
     let r = width * 0.36
     let r2 = r * r
-    let unit = width / 1200.0
+    let unit = width / 850.0
     for i in 0..dots.len() {
         let d = dots[i]
         let dx = d.home_x - x
         let dy = d.home_y - y
         let q = dx * dx + dy * dy
+        // The SQL cut runs along the line from the left; everything else rings outward.
+        let front = if kind == 0 { std.f32.max(d.home_x, 0.0) } else { std.f32.sqrt(q) }
+        if front < from || front >= to { continue }
         let near = std.f32.max(1.0f32 - q / r2, 0.0)
         let share: f32 = if d.plate == 0.0 { 1.0 } else { 0.16 }
         let len = std.f32.sqrt(q + 60.0)
@@ -116,8 +180,8 @@ pub fn strike(mut dots: [Dot], kind: u32, x: f32, y: f32, width: f32) {
             }
             // SSRF turns the machine inward.
             2 => {
-                kx = -dx * 0.16 / unit
-                ky = -dy * 0.16 / unit
+                kx = -dx * 0.2 / unit
+                ky = -dy * 0.2 / unit
                 near = std.f32.sqrt(near)
             }
             // A redirect carries everything off to one side.

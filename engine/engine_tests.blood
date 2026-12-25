@@ -101,12 +101,41 @@ test "ink returns to register after any hit" {
     let dots: [Dot; 8] = [Dot.default(); 8]
     assert print(points, mut dots, 0.0) == 8
     for kind in 0..9u32 {
-        strike(mut dots, kind, 310.0, 130.0, 800.0)
-        assert step(mut dots, 0.0, 0.0, 0.0, 1.0) > 0.0
-        for _ in 0..900 { let _ = step(mut dots, 0.0, 0.0, 0.0, 1.0) }
+        strike(mut dots, kind, 310.0, 130.0, 800.0, 0.0, 9000.0)
+        assert step(mut dots, Hand.default(), 0.0, 0.0, 1.0) > 0.0
+        for k in 0..900u64 { let _ = step(mut dots, Hand.default(), 0.0, k.to_f32() * 0.05, 1.0) }
         for d in dots {
             assert std.f32.abs(d.x - d.home_x) < 0.5
             assert std.f32.abs(d.y - d.home_y) < 0.5
         }
     }
+}
+
+test "a hit spreads: the front reaches near dots first" {
+    let points: [f32; 4] = [300.0, 100.0, 420.0, 100.0]
+    let dots: [Dot; 4] = [Dot.default(); 4]
+    let _ = print(points, mut dots, 0.0)
+    strike(mut dots, 1, 290.0, 100.0, 800.0, 0.0, 50.0)
+    assert dots[0].vx != 0.0
+    assert dots[1].vx == 0.0
+    strike(mut dots, 1, 290.0, 100.0, 800.0, 50.0, 200.0)
+    assert dots[1].vx != 0.0
+}
+
+test "only the red plate drips" {
+    let points: [f32; 2] = [100.0, 100.0]
+    let dots: [Dot; 2] = [Dot.default(); 2]
+    let _ = print(points, mut dots, 0.0)
+    for _ in 0..600 { let _ = step(mut dots, Hand.default(), 200.0, 0.0, 1.0) }
+    assert dots[0].y > 115.0
+    assert std.f32.abs(dots[1].y - 100.0) < 0.5
+}
+
+test "a shot leaves the button and is gone after landing" {
+    let trail: [Dot; 20] = [Dot.default(); 20]
+    shot(mut trail, 900.0, 600.0, 300.0, 200.0, 0.1)
+    assert trail[0].x > 700.0
+    assert trail[19].x < 0.0
+    shot(mut trail, 900.0, 600.0, 300.0, 200.0, 1.4)
+    for d in trail { assert d.x < 0.0 }
 }

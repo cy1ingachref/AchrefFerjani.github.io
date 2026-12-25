@@ -61,7 +61,7 @@ fn hero() -> str {
     <label for="payload">Attack my name</label>
     <div class="shot">
     <input id="payload" type="text" maxlength="400" spellcheck="false" autocapitalize="off" value="' OR 1=1 --">
-    <button type="submit">Fire</button>
+    <button type="submit" id="fire">Fire</button>
     </div>
     <div class="ammo" id="ammo" role="group" aria-label="Example attacks"></div>
     <div class="verdict" id="verdict" aria-live="polite"><p>Type an attack or pick one. The detection rules will name it.</p></div>
@@ -120,9 +120,9 @@ fn demo(id: str) -> str {
             <div class="demo" id="demo-netmon">
             <h4>Poison this network</h4>
             <svg id="lan" viewBox="0 0 560 250" role="img" aria-label="A phone, a laptop and a router on one network">
-            <path class="wire direct" d="M90 60 H470"/>
-            <path class="wire detour" d="M90 60 L280 190 L470 60"/>
-            <circle class="packet" r="7"/>
+            <path class="wire ghost" d="M90 60 H470"/>
+            <path class="wire" id="route" d="M90 60 L280 60 L470 60"/>
+            <g id="packets"></g>
             <g class="node"><circle cx="90" cy="60" r="26"/><text x="90" y="22">Phone</text><text class="ip" x="90" y="112">.42</text></g>
             <g class="node"><circle cx="470" cy="60" r="26"/><text x="470" y="22">Router</text><text class="ip" x="470" y="112">.1</text></g>
             <g class="node attacker"><circle cx="280" cy="190" r="26"/><text x="280" y="240">Laptop, .23</text></g>
